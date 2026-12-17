@@ -1,0 +1,102 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { prisma } from "@/lib/prisma";
+import { startOfWeekUTC, todayUTC } from "@/lib/dates";
+import { Banner } from "../../components/Banner";
+import { setWeeklyMenuAction, calculatePayoutAction } from "../../actions";
+
+export default async function CookPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ userId: string }>;
+  searchParams: Promise<{ error?: string; notice?: string }>;
+}) {
+  const { userId } = await params;
+  const { error, notice } = await searchParams;
+  const weekStart = startOfWeekUTC(todayUTC());
+
+  const cook = await prisma.user.findUnique({
+    where: { id: userId, role: "COOK" },
+    include: { cookProfile: true },
+  });
+  if (!cook || !cook.cookProfile) notFound();
+
+  const [activeSubscriptions, thisWeekMenu, thisWeekPayout] = await Promise.all([
+    prisma.subscription.findMany({
+      where: { cookId: userId, status: "ACTIVE" },
+      include: { customer: true },
+    }),
+    prisma.weeklyMenu.findUnique({
+      where: { cookId_weekStartDate: { cookId: userId, weekStartDate: weekStart } },
+    }),
+    prisma.cookPayout.findUnique({
+      where: { cookId_weekStartDate: { cookId: userId, weekStartDate: weekStart } },
+    }),
+  ]);
+
+  return (
+    <main className="mx-auto max-w-2xl p-8">
+      <Link href="/" className="text-sm underline">
+        ← Home
+      </Link>
+      <h1 className="mt-2 text-2xl font-semibold">{cook.name}</h1>
+      <p className="text-sm text-gray-600">
+        {activeSubscriptions.length}/{cook.cookProfile.maxDailyCapacity} daily
+        slots used · ₹{cook.cookProfile.pricePerMeal.toString()}/meal
+      </p>
+
+      <div className="mt-4">
+        <Banner error={error} notice={notice} />
+      </div>
+
+      <section className="mt-6 rounded-lg border p-4">
+        <h2 className="font-medium">This week&apos;s menu</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          {thisWeekMenu ? thisWeekMenu.items.join(", ") : "Not set yet."}
+        </p>
+        <form action={setWeeklyMenuAction} className="mt-3 flex gap-2">
+          <input type="hidden" name="cookId" value={userId} />
+          <input
+            name="items"
+            placeholder="dal, rice, sabzi, roti"
+            defaultValue={thisWeekMenu?.items.join(", ")}
+            className="flex-1 rounded-md border px-3 py-2 text-sm"
+          />
+          <button className="rounded-md bg-black px-4 py-2 text-sm text-white">
+            Save menu
+          </button>
+        </form>
+      </section>
+
+      <section className="mt-6 rounded-lg border p-4">
+        <h2 className="font-medium">Subscribers ({activeSubscriptions.length})</h2>
+        <ul className="mt-2 divide-y">
+          {activeSubscriptions.map((sub) => (
+            <li key={sub.id} className="py-2 text-sm">
+              {sub.customer.name}
+            </li>
+          ))}
+          {activeSubscriptions.length === 0 && (
+            <li className="py-2 text-sm text-gray-500">No subscribers yet.</li>
+          )}
+        </ul>
+      </section>
+
+      <section className="mt-6 rounded-lg border p-4">
+        <h2 className="font-medium">This week&apos;s payout</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          {thisWeekPayout
+            ? `₹${thisWeekPayout.amount.toString()} (${thisWeekPayout.status}) — pays only for delivered meals, commission rate is a placeholder (see ADR-002 / open question #7).`
+            : "Not calculated yet for this week."}
+        </p>
+        <form action={calculatePayoutAction} className="mt-3">
+          <input type="hidden" name="cookId" value={userId} />
+          <button className="rounded-md bg-black px-4 py-2 text-sm text-white">
+            Calculate this week&apos;s payout
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
