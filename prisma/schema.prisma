@@ -1,0 +1,159 @@
+// Phase 1 (walking skeleton) schema — see ../docs/adr/ADR-003-core-data-model.md
+// Deliberately trimmed to what Phase 1 needs (per ../docs/plan.md):
+// group subscriptions, dietary profiles, incidents, and ratings are Phase 2/3
+// and will be added via later migrations rather than built now unused.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  COOK
+  RIDER
+  OPS
+}
+
+enum DailyOrderStatus {
+  SCHEDULED
+  SKIPPED
+  PAUSED
+  REROUTED
+  DELIVERED
+  FAILED
+}
+
+enum DeliveryStatus {
+  PENDING
+  PICKED_UP
+  DELIVERED
+  FAILED
+}
+
+enum PaymentType {
+  SUBSCRIPTION_CHARGE
+  REFUND
+  TRIAL
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum PayoutStatus {
+  PENDING
+  PAID
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAUSED
+  CANCELLED
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String   @unique
+  role      Role
+  createdAt DateTime @default(now())
+
+  cookProfile   CookProfile?
+  subscriptions Subscription[]
+  payments      Payment[]
+  deliveries    Delivery[] // when role = RIDER
+
+  @@index([role])
+}
+
+// Cook's declared capacity — see ADR-004. maxDailyCapacity is the hard
+// ceiling enforced transactionally at signup and nightly order generation.
+model CookProfile {
+  userId           String   @id
+  user             User     @relation(fields: [userId], references: [id])
+  cuisineTags      String[]
+  pricePerMeal     Decimal  @db.Decimal(10, 2)
+  maxDailyCapacity Int
+  isNewCook        Boolean  @default(true)
+
+  weeklyMenus   WeeklyMenu[]
+  subscriptions Subscription[]
+  payouts       CookPayout[]
+}
+
+model WeeklyMenu {
+  id            String      @id @default(cuid())
+  cookId        String
+  cook          CookProfile @relation(fields: [cookId], references: [userId])
+  weekStartDate DateTime
+  items         String[]
+
+  @@unique([cookId, weekStartDate])
+}
+
+model Subscription {
+  id         String             @id @default(cuid())
+  customerId String
+  customer   User               @relation(fields: [customerId], references: [id])
+  cookId     String
+  cook       CookProfile        @relation(fields: [cookId], references: [userId])
+  status     SubscriptionStatus @default(ACTIVE)
+  startDate  DateTime
+  createdAt  DateTime           @default(now())
+
+  dailyOrders DailyOrder[]
+
+  @@index([cookId])
+}
+
+model DailyOrder {
+  id                      String           @id @default(cuid())
+  subscriptionId          String
+  subscription            Subscription     @relation(fields: [subscriptionId], references: [id])
+  date                    DateTime
+  status                  DailyOrderStatus @default(SCHEDULED)
+  deliveryAddressOverride String?
+
+  delivery Delivery?
+
+  @@unique([subscriptionId, date])
+  @@index([date, status])
+}
+
+model Delivery {
+  id           String         @id @default(cuid())
+  dailyOrderId String         @unique
+  dailyOrder   DailyOrder     @relation(fields: [dailyOrderId], references: [id])
+  riderId      String?
+  rider        User?          @relation(fields: [riderId], references: [id])
+  status       DeliveryStatus @default(PENDING)
+  pickedUpAt   DateTime?
+  deliveredAt  DateTime?
+}
+
+model Payment {
+  id         String        @id @default(cuid())
+  customerId String
+  customer   User          @relation(fields: [customerId], references: [id])
+  type       PaymentType
+  amount     Decimal       @db.Decimal(10, 2)
+  status     PaymentStatus @default(PENDING)
+  date       DateTime      @default(now())
+}
+
+model CookPayout {
+  id            String       @id @default(cuid())
+  cookId        String
+  cook          CookProfile  @relation(fields: [cookId], references: [userId])
+  weekStartDate DateTime
+  amount        Decimal      @db.Decimal(10, 2)
+  status        PayoutStatus @default(PENDING)
+
+  @@unique([cookId, weekStartDate])
+}
