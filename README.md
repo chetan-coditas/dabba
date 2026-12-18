@@ -34,5 +34,36 @@ Run tests:
 npm test
 ```
 
+Seed demo cook/rider accounts (safe to re-run — skips if a cook already exists):
+
+```bash
+npm run seed
+```
+
+## Logging in (demo auth — no real SMS provider)
+
+Login is phone + OTP, but there's no real SMS integration yet (flagged in
+`../CLIENT_NOTES.md` as a must-fix before any real deployment): the code
+is always a fixed demo value, shown on screen instead of sent by text.
+
+**Demo code for every account: `123456`**
+
+| Role     | Name           | Phone           |
+|----------|----------------|-----------------|
+| Cook     | Kamla Didi     | `+919800000001` |
+| Rider    | Suresh (Rider) | `+919800000002` |
+| Customer | Priya Sharma   | `+919811111111` |
+| Customer | Rahul Mehta    | `+919822222222` |
+
+The cook and rider are created by `npm run seed`. Customers aren't seeded —
+log in with any phone number; a first-time number prompts for a name and
+self-registers as a new customer.
+
+The `/dev` page (no login required) lists every account currently in the
+database with direct links into each dashboard, and lets you trigger the
+nightly order-generation/rider-assignment job manually — optionally for a
+chosen future date, so cutoff-gated features (skip/pause/reroute) can be
+exercised without waiting a real day.
+
 ## Project status
 Build Phase 1 (walking skeleton) in progress — see `../docs/plan.md`.
