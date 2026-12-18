@@ -1,8 +1,17 @@
 import { prisma } from "@/lib/prisma";
-import { todayUTC } from "@/lib/dates";
+import { todayUTC, addDaysUTC } from "@/lib/dates";
+import { canModifyOrderForDate } from "@/lib/cutoff";
 import { requireUser } from "@/lib/auth";
 import { Banner } from "../../components/Banner";
-import { subscribeAction, logoutAction } from "../../actions";
+import {
+  subscribeAction,
+  logoutAction,
+  skipTomorrowAction,
+  rerouteTomorrowAction,
+  cancelTomorrowRequestAction,
+  pauseSubscriptionAction,
+  resumeSubscriptionAction,
+} from "../../actions";
 
 export default async function CustomerPage({
   params,
@@ -14,6 +23,8 @@ export default async function CustomerPage({
   const { userId } = await params;
   const { error, notice } = await searchParams;
   const today = todayUTC();
+  const tomorrow = addDaysUTC(today, 1);
+  const canModifyTomorrow = canModifyOrderForDate(tomorrow);
 
   const customer = await requireUser({ userId, role: "CUSTOMER" });
 
@@ -23,15 +34,19 @@ export default async function CustomerPage({
       include: {
         cook: { include: { user: true } },
         dailyOrders: { where: { date: today }, include: { delivery: true } },
+        orderRequests: { where: { date: tomorrow } },
       },
     }),
     // NOTE: User.subscriptions is the *customer*-side relation; a cook's
     // subscriber count must come from CookProfile.subscriptions instead
     // (see prisma/schema.prisma) — counting via User here would always be 0.
+    // Counts ACTIVE and PAUSED together to match subscribeToCook's actual
+    // capacity check (src/lib/subscriptions.ts) — a paused subscriber still
+    // occupies a roster slot.
     prisma.cookProfile.findMany({
       include: {
         user: true,
-        _count: { select: { subscriptions: { where: { status: "ACTIVE" } } } },
+        _count: { select: { subscriptions: { where: { status: { in: ["ACTIVE", "PAUSED"] } } } } },
       },
     }),
   ]);
@@ -55,22 +70,97 @@ export default async function CustomerPage({
         <ul className="mt-2 divide-y">
           {subscriptions.map((sub) => {
             const todayOrder = sub.dailyOrders[0];
+            const tomorrowRequest = sub.orderRequests[0];
             return (
-              <li key={sub.id} className="py-2 text-sm">
-                <span className="font-medium">{sub.cook.user.name}</span> —{" "}
-                {sub.status}
-                {todayOrder && (
-                  <span className="text-gray-600">
-                    {" "}
-                    · today: {todayOrder.status}
-                    {todayOrder.delivery ? ` (${todayOrder.delivery.status})` : ""}
-                  </span>
+              <li key={sub.id} className="py-3 text-sm">
+                <div>
+                  <span className="font-medium">{sub.cook.user.name}</span> — {sub.status}
+                  {sub.status === "PAUSED" && sub.pausedUntil && (
+                    <span className="text-gray-600">
+                      {" "}
+                      until {sub.pausedUntil.toISOString().slice(0, 10)}
+                    </span>
+                  )}
+                  {todayOrder && (
+                    <span className="text-gray-600">
+                      {" "}
+                      · today: {todayOrder.status}
+                      {todayOrder.delivery ? ` (${todayOrder.delivery.status})` : ""}
+                    </span>
+                  )}
+                  {!todayOrder && (
+                    <span className="text-gray-500"> · no order generated for today yet</span>
+                  )}
+                </div>
+
+                {sub.status === "ACTIVE" && (
+                  <div className="mt-2 space-y-2 border-t pt-2">
+                    <p className="text-xs text-gray-600">
+                      Tomorrow ({tomorrow.toISOString().slice(0, 10)}):{" "}
+                      {tomorrowRequest?.type === "SKIP" && "skip requested"}
+                      {tomorrowRequest?.type === "REROUTE" &&
+                        `reroute to "${tomorrowRequest.newAddress}" requested`}
+                      {!tomorrowRequest && "scheduled as normal"}
+                      {!canModifyTomorrow && " — cutoff has passed, locked in"}
+                    </p>
+                    {canModifyTomorrow && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!tomorrowRequest && (
+                          <>
+                            <form action={skipTomorrowAction}>
+                              <input type="hidden" name="customerId" value={userId} />
+                              <input type="hidden" name="subscriptionId" value={sub.id} />
+                              <button className="rounded-md border px-2 py-1 text-xs">
+                                Skip tomorrow
+                              </button>
+                            </form>
+                            <form action={rerouteTomorrowAction} className="flex gap-1">
+                              <input type="hidden" name="customerId" value={userId} />
+                              <input type="hidden" name="subscriptionId" value={sub.id} />
+                              <input
+                                name="newAddress"
+                                placeholder="New address"
+                                required
+                                className="rounded-md border px-2 py-1 text-xs"
+                              />
+                              <button className="rounded-md border px-2 py-1 text-xs">
+                                Reroute
+                              </button>
+                            </form>
+                          </>
+                        )}
+                        {tomorrowRequest && (
+                          <form action={cancelTomorrowRequestAction}>
+                            <input type="hidden" name="customerId" value={userId} />
+                            <input type="hidden" name="subscriptionId" value={sub.id} />
+                            <button className="rounded-md border px-2 py-1 text-xs">
+                              Undo
+                            </button>
+                          </form>
+                        )}
+                        <form action={pauseSubscriptionAction} className="flex items-center gap-1">
+                          <input type="hidden" name="customerId" value={userId} />
+                          <input type="hidden" name="subscriptionId" value={sub.id} />
+                          <input
+                            type="date"
+                            name="until"
+                            className="rounded-md border px-2 py-1 text-xs text-gray-600"
+                          />
+                          <button className="rounded-md border px-2 py-1 text-xs">
+                            Pause
+                          </button>
+                        </form>
+                      </div>
+                    )}
+                  </div>
                 )}
-                {!todayOrder && (
-                  <span className="text-gray-500">
-                    {" "}
-                    · no order generated for today yet
-                  </span>
+
+                {sub.status === "PAUSED" && (
+                  <form action={resumeSubscriptionAction} className="mt-2 border-t pt-2">
+                    <input type="hidden" name="customerId" value={userId} />
+                    <input type="hidden" name="subscriptionId" value={sub.id} />
+                    <button className="rounded-md border px-2 py-1 text-xs">Resume</button>
+                  </form>
                 )}
               </li>
             );

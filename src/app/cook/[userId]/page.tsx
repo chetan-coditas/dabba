@@ -20,9 +20,13 @@ export default async function CookPage({
   const cookProfile = await prisma.cookProfile.findUnique({ where: { userId } });
   if (!cookProfile) notFound();
 
-  const [activeSubscriptions, thisWeekMenu, thisWeekPayout] = await Promise.all([
+  const [rosterSubscriptions, thisWeekMenu, thisWeekPayout] = await Promise.all([
+    // ACTIVE and PAUSED together: both occupy a roster slot (see
+    // subscribeToCook's capacity check in src/lib/subscriptions.ts) — a
+    // paused subscriber is still the cook's subscriber, just not ordering
+    // right now.
     prisma.subscription.findMany({
-      where: { cookId: userId, status: "ACTIVE" },
+      where: { cookId: userId, status: { in: ["ACTIVE", "PAUSED"] } },
       include: { customer: true },
     }),
     prisma.weeklyMenu.findUnique({
@@ -40,7 +44,7 @@ export default async function CookPage({
       </form>
       <h1 className="mt-2 text-2xl font-semibold">{cook.name}</h1>
       <p className="text-sm text-gray-600">
-        {activeSubscriptions.length}/{cookProfile.maxDailyCapacity} daily
+        {rosterSubscriptions.length}/{cookProfile.maxDailyCapacity} daily
         slots used · ₹{cookProfile.pricePerMeal.toString()}/meal
       </p>
 
@@ -68,14 +72,20 @@ export default async function CookPage({
       </section>
 
       <section className="mt-6 rounded-lg border p-4">
-        <h2 className="font-medium">Subscribers ({activeSubscriptions.length})</h2>
+        <h2 className="font-medium">Subscribers ({rosterSubscriptions.length})</h2>
         <ul className="mt-2 divide-y">
-          {activeSubscriptions.map((sub) => (
+          {rosterSubscriptions.map((sub) => (
             <li key={sub.id} className="py-2 text-sm">
               {sub.customer.name}
+              {sub.status === "PAUSED" && (
+                <span className="text-gray-500">
+                  {" "}
+                  — paused{sub.pausedUntil ? ` until ${sub.pausedUntil.toISOString().slice(0, 10)}` : ""}
+                </span>
+              )}
             </li>
           ))}
-          {activeSubscriptions.length === 0 && (
+          {rosterSubscriptions.length === 0 && (
             <li className="py-2 text-sm text-gray-500">No subscribers yet.</li>
           )}
         </ul>

@@ -1,5 +1,22 @@
 import { describe, it, expect } from "vitest";
-import { startOfWeekUTC } from "./dates";
+import { startOfWeekUTC, addDaysUTC } from "./dates";
+
+describe("addDaysUTC", () => {
+  it("adds days, truncating to UTC midnight", () => {
+    const date = new Date("2027-01-04T15:30:00.000Z");
+    expect(addDaysUTC(date, 1).toISOString()).toBe("2027-01-05T00:00:00.000Z");
+  });
+
+  it("rolls over a month boundary", () => {
+    const date = new Date("2027-01-31T00:00:00.000Z");
+    expect(addDaysUTC(date, 1).toISOString()).toBe("2027-02-01T00:00:00.000Z");
+  });
+
+  it("supports negative offsets", () => {
+    const date = new Date("2027-01-05T00:00:00.000Z");
+    expect(addDaysUTC(date, -1).toISOString()).toBe("2027-01-04T00:00:00.000Z");
+  });
+});
 
 describe("startOfWeekUTC", () => {
   it("returns the same date when given a Monday", () => {

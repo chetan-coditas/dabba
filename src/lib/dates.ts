@@ -6,6 +6,11 @@ export function todayUTC(): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 }
 
+/** `date` plus `days` calendar days, at UTC midnight. */
+export function addDaysUTC(date: Date, days: number): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days));
+}
+
 /** Monday of the week containing `date`, at UTC midnight — matches
  * CookPayout.weekStartDate's convention. */
 export function startOfWeekUTC(date: Date): Date {

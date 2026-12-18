@@ -41,7 +41,18 @@ describe("generateDailyOrdersForDate", () => {
     expect(orders).toHaveLength(1);
   });
 
-  it("ignores non-active subscriptions", async () => {
+  it("ignores cancelled subscriptions entirely", async () => {
+    const cookId = await ctx.makeCook(5);
+    const customerId = await ctx.makeCustomer();
+    await prisma.subscription.create({
+      data: { customerId, cookId, startDate: DAY, status: "CANCELLED" },
+    });
+
+    const result = await generateDailyOrdersForDate(DAY);
+    expect(result.created).toBe(0);
+  });
+
+  it("creates a PAUSED-status order (not SCHEDULED) for a paused subscription", async () => {
     const cookId = await ctx.makeCook(5);
     const customerId = await ctx.makeCustomer();
     await prisma.subscription.create({
@@ -49,7 +60,60 @@ describe("generateDailyOrdersForDate", () => {
     });
 
     const result = await generateDailyOrdersForDate(DAY);
-    expect(result.created).toBe(0);
+    expect(result.created).toBe(1);
+
+    const [order] = await prisma.dailyOrder.findMany({ where: { date: DAY } });
+    expect(order.status).toBe("PAUSED");
+  });
+
+  it("auto-resumes a subscription once the generated date reaches pausedUntil", async () => {
+    const cookId = await ctx.makeCook(5);
+    const customerId = await ctx.makeCustomer();
+    const sub = await prisma.subscription.create({
+      data: { customerId, cookId, startDate: DAY, status: "PAUSED", pausedUntil: DAY },
+    });
+
+    await generateDailyOrdersForDate(DAY);
+
+    const resumed = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(resumed.status).toBe("ACTIVE");
+    expect(resumed.pausedUntil).toBeNull();
+
+    const [order] = await prisma.dailyOrder.findMany({ where: { date: DAY } });
+    expect(order.status).toBe("SCHEDULED"); // resumed before generation, not PAUSED
+  });
+
+  it("creates a SKIPPED order when an OrderRequest(SKIP) exists for the date", async () => {
+    const cookId = await ctx.makeCook(5);
+    const customerId = await ctx.makeCustomer();
+    const sub = await prisma.subscription.create({
+      data: { customerId, cookId, startDate: DAY, status: "ACTIVE" },
+    });
+    await prisma.orderRequest.create({
+      data: { subscriptionId: sub.id, date: DAY, type: "SKIP" },
+    });
+
+    await generateDailyOrdersForDate(DAY);
+
+    const [order] = await prisma.dailyOrder.findMany({ where: { date: DAY } });
+    expect(order.status).toBe("SKIPPED");
+  });
+
+  it("creates a SCHEDULED order with deliveryAddressOverride for an OrderRequest(REROUTE)", async () => {
+    const cookId = await ctx.makeCook(5);
+    const customerId = await ctx.makeCustomer();
+    const sub = await prisma.subscription.create({
+      data: { customerId, cookId, startDate: DAY, status: "ACTIVE" },
+    });
+    await prisma.orderRequest.create({
+      data: { subscriptionId: sub.id, date: DAY, type: "REROUTE", newAddress: "Office, 4th floor" },
+    });
+
+    await generateDailyOrdersForDate(DAY);
+
+    const [order] = await prisma.dailyOrder.findMany({ where: { date: DAY } });
+    expect(order.status).toBe("SCHEDULED");
+    expect(order.deliveryAddressOverride).toBe("Office, 4th floor");
   });
 });
 

@@ -73,6 +73,13 @@ export function makeTestContext() {
           },
         },
       }),
+      prisma.orderRequest.deleteMany({
+        where: {
+          subscription: {
+            OR: [{ customerId: { in: userIds } }, { cookId: { in: userIds } }],
+          },
+        },
+      }),
       prisma.cookPayout.deleteMany({ where: { cookId: { in: userIds } } }),
       prisma.subscription.deleteMany({
         where: { OR: [{ customerId: { in: userIds } }, { cookId: { in: userIds } }] },

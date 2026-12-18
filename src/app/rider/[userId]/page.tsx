@@ -47,6 +47,11 @@ export default async function RiderPage({
                   <span className="font-medium">{subscription.customer.name}</span>
                 </p>
                 <p className="text-xs text-gray-600">{delivery.status}</p>
+                {delivery.dailyOrder.deliveryAddressOverride && (
+                  <p className="text-xs font-medium text-amber-700">
+                    ⚠ Rerouted to: {delivery.dailyOrder.deliveryAddressOverride}
+                  </p>
+                )}
               </div>
               {delivery.status === "PENDING" && (
                 <form action={markPickedUpAction}>

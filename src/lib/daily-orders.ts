@@ -1,38 +1,63 @@
+import type { DailyOrderStatus } from "@prisma/client";
 import { prisma } from "./prisma";
 
 /**
  * Generates tomorrow's (or any given date's) DailyOrder rows from every
- * ACTIVE subscription. Idempotent: relies on the DB-level
- * @@unique([subscriptionId, date]) constraint (see prisma/schema.prisma),
- * so running this twice for the same date never creates duplicates — safe
- * to re-run if the nightly job retries after a partial failure.
+ * ACTIVE or PAUSED subscription (CANCELLED gets none). Idempotent: relies
+ * on the DB-level @@unique([subscriptionId, date]) constraint (see
+ * prisma/schema.prisma), so running this twice for the same date never
+ * creates duplicates — safe to re-run if the nightly job retries after a
+ * partial failure.
  *
- * Skip/pause/reroute (Phase 2) will change which subscriptions are
- * eligible on a given date; for Phase 1 every active subscription gets an
- * order every day.
+ * Phase 2: first auto-resumes any subscription whose pause has reached its
+ * pausedUntil date, then builds each row's status from the subscription's
+ * (possibly just-updated) state and any OrderRequest recorded for this date
+ * (src/lib/order-requests.ts) — SKIPPED, PAUSED, or SCHEDULED (rerouted
+ * orders stay SCHEDULED with deliveryAddressOverride set; see
+ * DailyOrderStatus.REROUTED's comment in prisma/schema.prisma).
  */
 export async function generateDailyOrdersForDate(date: Date) {
-  const activeSubscriptions = await prisma.subscription.findMany({
-    where: { status: "ACTIVE" },
-    select: { id: true },
+  await prisma.subscription.updateMany({
+    where: { status: "PAUSED", pausedUntil: { lte: date } },
+    data: { status: "ACTIVE", pausedUntil: null },
   });
 
-  if (activeSubscriptions.length === 0) {
+  const [subscriptions, requests] = await Promise.all([
+    prisma.subscription.findMany({
+      where: { status: { in: ["ACTIVE", "PAUSED"] } },
+      select: { id: true, status: true },
+    }),
+    prisma.orderRequest.findMany({ where: { date } }),
+  ]);
+
+  if (subscriptions.length === 0) {
     return { created: 0, skipped: 0 };
   }
 
+  const requestBySubscriptionId = new Map(requests.map((r) => [r.subscriptionId, r]));
+
   const result = await prisma.dailyOrder.createMany({
-    data: activeSubscriptions.map((s) => ({
-      subscriptionId: s.id,
-      date,
-      status: "SCHEDULED" as const,
-    })),
+    data: subscriptions.map((s) => {
+      if (s.status === "PAUSED") {
+        return { subscriptionId: s.id, date, status: "PAUSED" as DailyOrderStatus };
+      }
+      const request = requestBySubscriptionId.get(s.id);
+      if (request?.type === "SKIP") {
+        return { subscriptionId: s.id, date, status: "SKIPPED" as DailyOrderStatus };
+      }
+      return {
+        subscriptionId: s.id,
+        date,
+        status: "SCHEDULED" as DailyOrderStatus,
+        deliveryAddressOverride: request?.type === "REROUTE" ? request.newAddress : null,
+      };
+    }),
     skipDuplicates: true,
   });
 
   return {
     created: result.count,
-    skipped: activeSubscriptions.length - result.count,
+    skipped: subscriptions.length - result.count,
   };
 }
 

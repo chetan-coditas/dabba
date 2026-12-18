@@ -3,8 +3,13 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "./prisma";
 import {
   subscribeToCook,
+  pauseSubscription,
+  resumeSubscription,
   CookAtCapacityError,
   CookNotFoundError,
+  SubscriptionNotFoundError,
+  SubscriptionNotActiveError,
+  SubscriptionNotPausedError,
 } from "./subscriptions";
 
 async function makeCook(maxDailyCapacity: number) {
@@ -106,5 +111,87 @@ describe("subscribeToCook — capacity enforcement (ADR-004)", () => {
       where: { cookId, status: "ACTIVE" },
     });
     expect(activeCount).toBe(1); // capacity of 1 must never be exceeded
+  });
+
+  it("counts a PAUSED subscription against capacity too (Phase 2 assumption — see CLIENT_NOTES.md)", async () => {
+    const cookId = await makeCook(1);
+    const customerA = await makeCustomer();
+    const customerB = await makeCustomer();
+    createdUserIds.push(cookId, customerA, customerB);
+
+    const subA = await subscribeToCook({ customerId: customerA, cookId, startDate: new Date() });
+    await pauseSubscription(customerA, subA.id);
+
+    await expect(
+      subscribeToCook({ customerId: customerB, cookId, startDate: new Date() }),
+    ).rejects.toThrow(CookAtCapacityError);
+  });
+});
+
+describe("pauseSubscription / resumeSubscription", () => {
+  it("pauses an active subscription, optionally with a resume date", async () => {
+    const cookId = await makeCook(2);
+    const customerId = await makeCustomer();
+    createdUserIds.push(cookId, customerId);
+    const sub = await subscribeToCook({ customerId, cookId, startDate: new Date() });
+
+    const until = new Date("2027-02-01T00:00:00Z");
+    const paused = await pauseSubscription(customerId, sub.id, until);
+
+    expect(paused.status).toBe("PAUSED");
+    expect(paused.pausedUntil).toEqual(until);
+  });
+
+  it("rejects pausing a subscription that is already paused", async () => {
+    const cookId = await makeCook(2);
+    const customerId = await makeCustomer();
+    createdUserIds.push(cookId, customerId);
+    const sub = await subscribeToCook({ customerId, cookId, startDate: new Date() });
+    await pauseSubscription(customerId, sub.id);
+
+    await expect(pauseSubscription(customerId, sub.id)).rejects.toThrow(SubscriptionNotActiveError);
+  });
+
+  it("throws SubscriptionNotFoundError for an unknown subscription", async () => {
+    const customerId = await makeCustomer();
+    createdUserIds.push(customerId);
+    await expect(pauseSubscription(customerId, "does-not-exist")).rejects.toThrow(
+      SubscriptionNotFoundError,
+    );
+    await expect(resumeSubscription(customerId, "does-not-exist")).rejects.toThrow(
+      SubscriptionNotFoundError,
+    );
+  });
+
+  it("throws SubscriptionNotFoundError when the subscription belongs to someone else", async () => {
+    const cookId = await makeCook(2);
+    const customerId = await makeCustomer();
+    const someoneElse = await makeCustomer();
+    createdUserIds.push(cookId, customerId, someoneElse);
+    const sub = await subscribeToCook({ customerId, cookId, startDate: new Date() });
+
+    await expect(pauseSubscription(someoneElse, sub.id)).rejects.toThrow(SubscriptionNotFoundError);
+  });
+
+  it("resumes a paused subscription, clearing pausedUntil", async () => {
+    const cookId = await makeCook(2);
+    const customerId = await makeCustomer();
+    createdUserIds.push(cookId, customerId);
+    const sub = await subscribeToCook({ customerId, cookId, startDate: new Date() });
+    await pauseSubscription(customerId, sub.id, new Date("2027-02-01T00:00:00Z"));
+
+    const resumed = await resumeSubscription(customerId, sub.id);
+
+    expect(resumed.status).toBe("ACTIVE");
+    expect(resumed.pausedUntil).toBeNull();
+  });
+
+  it("rejects resuming a subscription that isn't paused", async () => {
+    const cookId = await makeCook(2);
+    const customerId = await makeCustomer();
+    createdUserIds.push(cookId, customerId);
+    const sub = await subscribeToCook({ customerId, cookId, startDate: new Date() });
+
+    await expect(resumeSubscription(customerId, sub.id)).rejects.toThrow(SubscriptionNotPausedError);
   });
 });

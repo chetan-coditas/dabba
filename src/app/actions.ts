@@ -17,7 +17,7 @@ import {
   InvalidDeliveryTransitionError,
 } from "@/lib/delivery";
 import { calculateWeeklyPayout } from "@/lib/payouts";
-import { todayUTC, startOfWeekUTC } from "@/lib/dates";
+import { todayUTC, addDaysUTC, startOfWeekUTC } from "@/lib/dates";
 import {
   requestOtp,
   verifyOtp,
@@ -26,6 +26,21 @@ import {
   InvalidOtpError,
   NameRequiredError,
 } from "@/lib/auth";
+import {
+  pauseSubscription,
+  resumeSubscription,
+  SubscriptionNotFoundError as PauseSubscriptionNotFoundError,
+  SubscriptionNotActiveError,
+  SubscriptionNotPausedError,
+} from "@/lib/subscriptions";
+import {
+  requestSkip,
+  requestReroute,
+  cancelOrderRequest,
+  SubscriptionNotFoundError as OrderRequestSubscriptionNotFoundError,
+  OrderAlreadyInProgressError,
+} from "@/lib/order-requests";
+import { CutoffPassedError } from "@/lib/cutoff";
 
 function errorMessage(err: unknown): string {
   if (
@@ -36,7 +51,13 @@ function errorMessage(err: unknown): string {
     err instanceof RiderMismatchError ||
     err instanceof InvalidDeliveryTransitionError ||
     err instanceof InvalidOtpError ||
-    err instanceof NameRequiredError
+    err instanceof NameRequiredError ||
+    err instanceof PauseSubscriptionNotFoundError ||
+    err instanceof SubscriptionNotActiveError ||
+    err instanceof SubscriptionNotPausedError ||
+    err instanceof OrderRequestSubscriptionNotFoundError ||
+    err instanceof OrderAlreadyInProgressError ||
+    err instanceof CutoffPassedError
   ) {
     return err.message;
   }
@@ -100,6 +121,82 @@ export async function subscribeAction(formData: FormData) {
   redirect(`/customer/${customerId}`);
 }
 
+/** Phase 2: skip/reroute/undo act on "tomorrow" — the next date that
+ * hasn't been generated yet and is (usually) still inside the cutoff
+ * window. See src/lib/cutoff.ts. */
+export async function skipTomorrowAction(formData: FormData) {
+  const customerId = String(formData.get("customerId"));
+  const subscriptionId = String(formData.get("subscriptionId"));
+  await requireUser({ userId: customerId, role: "CUSTOMER" });
+
+  try {
+    await requestSkip(customerId, subscriptionId, addDaysUTC(todayUTC(), 1));
+  } catch (err) {
+    redirect(`/customer/${customerId}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath(`/customer/${customerId}`);
+  redirect(`/customer/${customerId}`);
+}
+
+export async function rerouteTomorrowAction(formData: FormData) {
+  const customerId = String(formData.get("customerId"));
+  const subscriptionId = String(formData.get("subscriptionId"));
+  const newAddress = String(formData.get("newAddress") ?? "");
+  await requireUser({ userId: customerId, role: "CUSTOMER" });
+
+  try {
+    await requestReroute(customerId, subscriptionId, addDaysUTC(todayUTC(), 1), newAddress);
+  } catch (err) {
+    redirect(`/customer/${customerId}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath(`/customer/${customerId}`);
+  redirect(`/customer/${customerId}`);
+}
+
+export async function cancelTomorrowRequestAction(formData: FormData) {
+  const customerId = String(formData.get("customerId"));
+  const subscriptionId = String(formData.get("subscriptionId"));
+  await requireUser({ userId: customerId, role: "CUSTOMER" });
+
+  try {
+    await cancelOrderRequest(customerId, subscriptionId, addDaysUTC(todayUTC(), 1));
+  } catch (err) {
+    redirect(`/customer/${customerId}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath(`/customer/${customerId}`);
+  redirect(`/customer/${customerId}`);
+}
+
+export async function pauseSubscriptionAction(formData: FormData) {
+  const customerId = String(formData.get("customerId"));
+  const subscriptionId = String(formData.get("subscriptionId"));
+  const untilRaw = String(formData.get("until") ?? "").trim();
+  const until = untilRaw ? new Date(`${untilRaw}T00:00:00Z`) : undefined;
+  await requireUser({ userId: customerId, role: "CUSTOMER" });
+
+  try {
+    await pauseSubscription(customerId, subscriptionId, until);
+  } catch (err) {
+    redirect(`/customer/${customerId}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath(`/customer/${customerId}`);
+  redirect(`/customer/${customerId}`);
+}
+
+export async function resumeSubscriptionAction(formData: FormData) {
+  const customerId = String(formData.get("customerId"));
+  const subscriptionId = String(formData.get("subscriptionId"));
+  await requireUser({ userId: customerId, role: "CUSTOMER" });
+
+  try {
+    await resumeSubscription(customerId, subscriptionId);
+  } catch (err) {
+    redirect(`/customer/${customerId}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath(`/customer/${customerId}`);
+  redirect(`/customer/${customerId}`);
+}
+
 export async function setWeeklyMenuAction(formData: FormData) {
   const cookId = String(formData.get("cookId"));
   await requireUser({ userId: cookId, role: "COOK" });
@@ -135,13 +232,17 @@ export async function calculatePayoutAction(formData: FormData) {
  * (see docs/adr/ADR-002 — AWS EventBridge/cron is not wired up yet). Lives
  * on the unauthenticated /dev utility page, not the real product surface —
  * there's no ops login yet (Phase 2+) to gate it behind. */
-export async function runNightlyJobAction() {
-  const today = todayUTC();
+/** Dev-only utility: defaults to today, but accepts an override so Phase 2's
+ * skip/pause/reroute requests (which target tomorrow) can be exercised
+ * without waiting a real day — see /dev page's date input. */
+export async function runNightlyJobAction(formData: FormData) {
+  const dateRaw = String(formData.get("date") ?? "").trim();
+  const date = dateRaw ? new Date(`${dateRaw}T00:00:00Z`) : todayUTC();
   let notice: string;
   try {
-    const generated = await generateDailyOrdersForDate(today);
-    const assigned = await assignRidersForDate(today);
-    notice = `Generated ${generated.created} order(s), assigned ${assigned.assigned} delivery(ies) for today.`;
+    const generated = await generateDailyOrdersForDate(date);
+    const assigned = await assignRidersForDate(date);
+    notice = `Generated ${generated.created} order(s), assigned ${assigned.assigned} delivery(ies) for ${date.toISOString().slice(0, 10)}.`;
   } catch (err) {
     redirect(`/dev?error=${encodeURIComponent(errorMessage(err))}`);
   }

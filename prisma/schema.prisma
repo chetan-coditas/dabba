@@ -18,6 +18,13 @@ enum Role {
   OPS
 }
 
+// NOTE on REROUTED (Phase 2): deliberately unused as a DailyOrder.status
+// value. Rerouting only changes the drop-off address, not whether the meal
+// is cooked and delivered — so a rerouted order stays SCHEDULED (with
+// deliveryAddressOverride set) and keeps flowing through normal rider
+// assignment/pickup/delivery. Giving it its own terminal-looking status
+// would have silently excluded it from assignRidersForDate's `status:
+// SCHEDULED` filter. See src/lib/order-requests.ts.
 enum DailyOrderStatus {
   SCHEDULED
   SKIPPED
@@ -25,6 +32,11 @@ enum DailyOrderStatus {
   REROUTED
   DELIVERED
   FAILED
+}
+
+enum OrderRequestType {
+  SKIP
+  REROUTE
 }
 
 enum DeliveryStatus {
@@ -121,10 +133,33 @@ model Subscription {
   status     SubscriptionStatus @default(ACTIVE)
   startDate  DateTime
   createdAt  DateTime           @default(now())
+  // Phase 2 pause: when set and status = PAUSED, order generation
+  // auto-resumes the subscription to ACTIVE once the generated date
+  // reaches pausedUntil. Null + PAUSED means an indefinite pause (resumed
+  // only by an explicit resume request).
+  pausedUntil DateTime?
 
-  dailyOrders DailyOrder[]
+  dailyOrders   DailyOrder[]
+  orderRequests OrderRequest[]
 
   @@index([cookId])
+}
+
+// Phase 2: a customer's skip/reroute decision for one future date,
+// recorded *before* that date's DailyOrder row exists — the cutoff
+// (src/lib/cutoff.ts) falls well before the nightly job generates that
+// day's orders, so there's nothing yet to update directly. Consulted by
+// generateDailyOrdersForDate (src/lib/daily-orders.ts) at generation time.
+model OrderRequest {
+  id             String           @id @default(cuid())
+  subscriptionId String
+  subscription   Subscription     @relation(fields: [subscriptionId], references: [id])
+  date           DateTime
+  type           OrderRequestType
+  newAddress     String? // required when type = REROUTE
+  createdAt      DateTime         @default(now())
+
+  @@unique([subscriptionId, date])
 }
 
 model DailyOrder {

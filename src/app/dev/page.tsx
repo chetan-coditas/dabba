@@ -21,10 +21,13 @@ export default async function DevPage({
   const { error, notice } = await searchParams;
 
   const [cooks, riders, customers] = await Promise.all([
+    // Counts ACTIVE and PAUSED together to match subscribeToCook's actual
+    // capacity check (src/lib/subscriptions.ts) — a paused subscriber still
+    // occupies a roster slot.
     prisma.cookProfile.findMany({
       include: {
         user: true,
-        _count: { select: { subscriptions: { where: { status: "ACTIVE" } } } },
+        _count: { select: { subscriptions: { where: { status: { in: ["ACTIVE", "PAUSED"] } } } } },
       },
     }),
     prisma.user.findMany({ where: { role: "RIDER" } }),
@@ -48,9 +51,15 @@ export default async function DevPage({
           skeleton, trigger it manually to generate today&apos;s orders and
           assign riders.
         </p>
-        <form action={runNightlyJobAction} className="mt-3">
+        <form action={runNightlyJobAction} className="mt-3 flex items-center gap-2">
+          <input
+            type="date"
+            name="date"
+            className="rounded-md border px-2 py-2 text-sm text-gray-600"
+            title="Leave blank for today"
+          />
           <button className="rounded-md bg-black px-4 py-2 text-sm text-white">
-            Generate &amp; assign today&apos;s orders
+            Generate &amp; assign orders
           </button>
         </form>
       </section>
