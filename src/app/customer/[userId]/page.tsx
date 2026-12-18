@@ -1,9 +1,8 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { todayUTC } from "@/lib/dates";
+import { requireUser } from "@/lib/auth";
 import { Banner } from "../../components/Banner";
-import { subscribeAction } from "../../actions";
+import { subscribeAction, logoutAction } from "../../actions";
 
 export default async function CustomerPage({
   params,
@@ -16,8 +15,7 @@ export default async function CustomerPage({
   const { error, notice } = await searchParams;
   const today = todayUTC();
 
-  const customer = await prisma.user.findUnique({ where: { id: userId, role: "CUSTOMER" } });
-  if (!customer) notFound();
+  const customer = await requireUser({ userId, role: "CUSTOMER" });
 
   const [subscriptions, cooks] = await Promise.all([
     prisma.subscription.findMany({
@@ -43,9 +41,9 @@ export default async function CustomerPage({
 
   return (
     <main className="mx-auto max-w-2xl p-8">
-      <Link href="/" className="text-sm underline">
-        ← Home
-      </Link>
+      <form action={logoutAction}>
+        <button className="text-sm underline">Log out</button>
+      </form>
       <h1 className="mt-2 text-2xl font-semibold">{customer.name}</h1>
 
       <div className="mt-4">

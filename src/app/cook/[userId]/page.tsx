@@ -1,9 +1,9 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { startOfWeekUTC, todayUTC } from "@/lib/dates";
+import { requireUser } from "@/lib/auth";
 import { Banner } from "../../components/Banner";
-import { setWeeklyMenuAction, calculatePayoutAction } from "../../actions";
+import { setWeeklyMenuAction, calculatePayoutAction, logoutAction } from "../../actions";
 
 export default async function CookPage({
   params,
@@ -16,11 +16,9 @@ export default async function CookPage({
   const { error, notice } = await searchParams;
   const weekStart = startOfWeekUTC(todayUTC());
 
-  const cook = await prisma.user.findUnique({
-    where: { id: userId, role: "COOK" },
-    include: { cookProfile: true },
-  });
-  if (!cook || !cook.cookProfile) notFound();
+  const cook = await requireUser({ userId, role: "COOK" });
+  const cookProfile = await prisma.cookProfile.findUnique({ where: { userId } });
+  if (!cookProfile) notFound();
 
   const [activeSubscriptions, thisWeekMenu, thisWeekPayout] = await Promise.all([
     prisma.subscription.findMany({
@@ -37,13 +35,13 @@ export default async function CookPage({
 
   return (
     <main className="mx-auto max-w-2xl p-8">
-      <Link href="/" className="text-sm underline">
-        ← Home
-      </Link>
+      <form action={logoutAction}>
+        <button className="text-sm underline">Log out</button>
+      </form>
       <h1 className="mt-2 text-2xl font-semibold">{cook.name}</h1>
       <p className="text-sm text-gray-600">
-        {activeSubscriptions.length}/{cook.cookProfile.maxDailyCapacity} daily
-        slots used · ₹{cook.cookProfile.pricePerMeal.toString()}/meal
+        {activeSubscriptions.length}/{cookProfile.maxDailyCapacity} daily
+        slots used · ₹{cookProfile.pricePerMeal.toString()}/meal
       </p>
 
       <div className="mt-4">

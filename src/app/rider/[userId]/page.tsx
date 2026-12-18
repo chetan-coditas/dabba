@@ -1,9 +1,8 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { todayUTC } from "@/lib/dates";
+import { requireUser } from "@/lib/auth";
 import { Banner } from "../../components/Banner";
-import { markPickedUpAction, markDeliveredAction } from "../../actions";
+import { markPickedUpAction, markDeliveredAction, logoutAction } from "../../actions";
 
 export default async function RiderPage({
   params,
@@ -16,8 +15,7 @@ export default async function RiderPage({
   const { error, notice } = await searchParams;
   const today = todayUTC();
 
-  const rider = await prisma.user.findUnique({ where: { id: userId, role: "RIDER" } });
-  if (!rider) notFound();
+  const rider = await requireUser({ userId, role: "RIDER" });
 
   const deliveries = await prisma.delivery.findMany({
     where: { riderId: userId, dailyOrder: { date: today } },
@@ -27,9 +25,9 @@ export default async function RiderPage({
 
   return (
     <main className="mx-auto max-w-2xl p-8">
-      <Link href="/" className="text-sm underline">
-        ← Home
-      </Link>
+      <form action={logoutAction}>
+        <button className="text-sm underline">Log out</button>
+      </form>
       <h1 className="mt-2 text-2xl font-semibold">{rider.name}</h1>
       <p className="text-sm text-gray-600">Today&apos;s deliveries</p>
 
@@ -77,7 +75,7 @@ export default async function RiderPage({
         {deliveries.length === 0 && (
           <li className="p-4 text-sm text-gray-500">
             No deliveries assigned for today yet — run the nightly job from
-            the home page.
+            the /dev page.
           </li>
         )}
       </ul>

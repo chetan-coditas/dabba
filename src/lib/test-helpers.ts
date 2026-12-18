@@ -51,6 +51,7 @@ export function makeTestContext() {
     // trip over (which is exactly what happened once during development —
     // see ADR-004 test fix notes in CLIENT_NOTES.md).
     await prisma.$transaction([
+      prisma.session.deleteMany({ where: { userId: { in: userIds } } }),
       prisma.delivery.deleteMany({
         where: {
           OR: [

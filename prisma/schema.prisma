@@ -68,8 +68,23 @@ model User {
   subscriptions Subscription[]
   payments      Payment[]
   deliveries    Delivery[] // when role = RIDER
+  sessions      Session[]
 
   @@index([role])
+}
+
+// Database session (see Next.js auth guide, "Database Sessions"): the
+// session id itself is the opaque, high-entropy cookie value. Encrypting
+// it before it reaches the cookie is a reasonable later hardening step,
+// not required for this MVP.
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 // Cook's declared capacity — see ADR-004. maxDailyCapacity is the hard
